@@ -1,0 +1,60 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: breachclock
+      POSTGRES_USER: breachclock
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U breachclock -d breachclock"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  breachclock:
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      DEMO_MODE: "false"
+      DATABASE_URL: postgres://breachclock:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/breachclock
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET (32+ chars) in .env}
+      MASTER_ENCRYPTION_KEY_HEX: ${MASTER_ENCRYPTION_KEY_HEX:?Set 64-hex MASTER_ENCRYPTION_KEY_HEX in .env}
+      DEDUP_PEPPER: ${DEDUP_PEPPER:?Set DEDUP_PEPPER (32+ chars) in .env}
+      TRUST_PROXY: ${TRUST_PROXY:-1}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+
+  worker:
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # Shares the same strict production config env vars so the worker boots safely
+    environment:
+      NODE_ENV: production
+      DEMO_MODE: "false"
+      DATABASE_URL: postgres://breachclock:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/breachclock
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET (32+ chars) in .env}
+      MASTER_ENCRYPTION_KEY_HEX: ${MASTER_ENCRYPTION_KEY_HEX:?Set 64-hex MASTER_ENCRYPTION_KEY_HEX in .env}
+      DEDUP_PEPPER: ${DEDUP_PEPPER:?Set DEDUP_PEPPER (32+ chars) in .env}
+      TRUST_PROXY: ${TRUST_PROXY:-0}
+      AZURE_STORAGE_CONNECTION_STRING: ${AZURE_STORAGE_CONNECTION_STRING:-}
+      AZURE_SERVICE_BUS_CONNECTION_STRING: ${AZURE_SERVICE_BUS_CONNECTION_STRING:-}
+    command: ["node", "-e", "console.log('Worker placeholder: in-process scheduler runs inside breachclock service until external queue deployment is enabled.'); setInterval(() => {}, 60000);"]
+
+volumes:
+  postgres_data:

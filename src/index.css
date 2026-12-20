@@ -1,0 +1,156 @@
+@import "tailwindcss";
+
+@layer base {
+  html {
+    font-family: "Space Grotesk", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    scroll-behavior: smooth;
+    background-color: #05080f;
+    color: #f4f1ea;
+  }
+
+  body {
+    margin: 0;
+    background-color: #05080f;
+    color: #f4f1ea;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1,
+  h2,
+  .font-display {
+    font-family: "Syne", "Space Grotesk", system-ui, sans-serif;
+  }
+
+  code,
+  pre,
+  .font-mono {
+    font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+
+  button,
+  [role="button"],
+  [role="tab"],
+  a,
+  input,
+  select,
+  textarea {
+    &:focus-visible {
+      outline: 2px solid #f59e0b;
+      outline-offset: 2px;
+    }
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Smooth cinematic fade-in / rise animations — respected under prefers-reduced-motion */
+@keyframes bcFadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes bcSlowScale {
+  from {
+    transform: scale(1.06);
+  }
+  to {
+    transform: scale(1);
+  }
+}
+
+.animate-bc-fade-up {
+  animation: bcFadeUp 0.9s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-bc-fade-up-delay-1 {
+  animation: bcFadeUp 0.95s 0.14s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-bc-fade-up-delay-2 {
+  animation: bcFadeUp 1s 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-bc-slow-scale {
+  animation: bcSlowScale 1.8s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Scroll-linked chapter fade-in & fade-out container (driven by JS progress) */
+.bc-scroll-stage {
+  opacity: var(--bc-opacity, 1);
+  transform: translate3d(0, var(--bc-shift, 0px), 0);
+  will-change: opacity, transform;
+}
+
+@keyframes bcShimmerSweep {
+  0% {
+    transform: translateX(-120%) skewX(-18deg);
+  }
+  100% {
+    transform: translateX(260%) skewX(-18deg);
+  }
+}
+
+@keyframes bcAmbientFloat {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -6px, 0);
+  }
+}
+
+.bc-shimmer-btn {
+  position: relative;
+  overflow: hidden;
+}
+
+.bc-shimmer-btn::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 42%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.42), transparent);
+  animation: bcShimmerSweep 3.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  pointer-events: none;
+}
+
+.animate-bc-float {
+  animation: bcAmbientFloat 5.5s ease-in-out infinite;
+}
+
+/* Fine architectural grain overlay */
+.bc-grain {
+  background-image: radial-gradient(rgba(244, 241, 234, 0.04) 0.5px, transparent 0.5px);
+  background-size: 4px 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .bc-scroll-stage {
+    opacity: 1 !important;
+    transform: none !important;
+  }
+  .bc-shimmer-btn::after {
+    display: none;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

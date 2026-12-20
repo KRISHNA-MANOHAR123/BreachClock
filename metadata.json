@@ -1,0 +1,6 @@
+{
+  "name": "BreachClock",
+  "description": "Cloud-native DPDP India data-protection copilot for small Indian businesses: from leaked file to filed report draft in under 72 hours, with tamper-evident BC1 proof.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

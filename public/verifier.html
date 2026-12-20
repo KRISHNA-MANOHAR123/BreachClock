@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none';" />
+  <title>BreachClock Offline Evidence Verifier (BC1)</title>
+  <style>
+    :root { font-family: system-ui, -apple-system, sans-serif; color: #f1f5f9; background: #020617; }
+    * { box-sizing: border-box; }
+    body { max-width: 900px; margin: 2rem auto; padding: 0 1.25rem; line-height: 1.5; }
+    .card { background: #0f172a; border: 1px solid #1e293b; border-radius: 14px; padding: 1.5rem; margin-bottom: 1.25rem; }
+    h1 { margin: 0 0 0.4rem; font-size: 1.4rem; color: #fff; }
+    .muted { color: #94a3b8; font-size: 0.9rem; margin: 0.25rem 0 0; }
+    .drop { display: block; margin-top: 1rem; border: 2px dashed #334155; border-radius: 12px; padding: 2rem; text-align: center; cursor: pointer; background: #020617; transition: border-color 0.15s, background 0.15s; }
+    .drop.active { border-color: #818cf8; background: #1e1b4b; }
+    label.field { display: block; margin-top: 1rem; font-size: 0.85rem; color: #cbd5e1; font-weight: 600; }
+    input[type="text"] { width: 100%; margin-top: 0.35rem; padding: 0.6rem 0.75rem; border-radius: 8px; border: 1px solid #334155; background: #020617; color: #f8fafc; font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.82rem; }
+    .btn { margin-top: 0.75rem; background: #4f46e5; color: #fff; border: 0; border-radius: 8px; padding: 0.55rem 1rem; font-weight: 600; font-size: 0.85rem; cursor: pointer; }
+    .btn:hover { background: #6366f1; }
+    .badge { display: inline-block; padding: 0.3rem 0.75rem; border-radius: 999px; font-weight: 700; font-size: 0.8rem; letter-spacing: 0.02em; }
+    .ok { background: #064e3b; color: #6ee7b7; border: 1px solid #059669; }
+    .warn { background: #78350f; color: #fcd34d; border: 1px solid #d97706; }
+    .fail { background: #7f1d1d; color: #fca5a5; border: 1px solid #dc2626; }
+    pre { background: #020617; border: 1px solid #1e293b; color: #e2e8f0; padding: 0.85rem 1rem; border-radius: 8px; overflow-x: auto; font-size: 0.78rem; margin: 0.75rem 0 0; }
+    ul.warnings { margin: 0.75rem 0 0; padding-left: 1.25rem; color: #fcd34d; font-size: 0.85rem; }
+    .kv { margin: 0.5rem 0; font-size: 0.9rem; }
+    .kv strong { color: #cbd5e1; }
+    .back-link { display: inline-flex; align-items: center; gap: 0.35rem; margin-bottom: 1rem; padding: 0.4rem 0.85rem; border-radius: 999px; border: 1px solid #334155; color: #e2e8f0; text-decoration: none; font-size: 0.8rem; font-weight: 600; background: #0f172a; }
+    .back-link:hover { border-color: #818cf8; color: #fff; }
+  </style>
+</head>
+<body>
+  <a href="/" class="back-link">&larr; Back to BreachClock</a>
+  <div class="card">
+    <h1>BreachClock Standalone Offline Evidence Verifier (BC1)</h1>
+    <p class="muted">
+      Verifies exported <code>BC1-PACK-1.0</code> JSON evidence packs 100% offline in your browser using Web Crypto SHA-256 and Ed25519.
+      Tamper-evident hash chain + signed checkpoints (not a blockchain; detects post-hoc modification).
+    </p>
+    <label class="field" for="expectedFp">
+      Optional External Trust-Anchor Public Key Fingerprint (SHA-256 hex recorded out of band)
+      <input id="expectedFp" type="text" placeholder="e.g. 64-character lowercase SHA-256 hex fingerprint from signup or email anchor" autocomplete="off" />
+    </label>
+    <label id="dropZone" class="drop" for="fileInput">
+      <strong>Select or drag &amp; drop an exported Evidence Pack (.json)</strong>
+      <div class="muted" style="margin-top:0.35rem;">Nothing is uploaded. Verification runs locally inside this page.</div>
+      <input id="fileInput" type="file" accept="application/json,.json" style="margin-top:0.85rem;" />
+    </label>
+    <button id="reverifyBtn" class="btn" type="button" style="display:none;">Re-verify Loaded Pack</button>
+  </div>
+  <div id="resultCard" class="card" style="display:none;" aria-live="polite"></div>
+
+  <script>
+    const HEX64 = /^[0-9a-f]{64}$/;
+    const HEX128 = /^[0-9a-f]{128}$/;
+    let loadedPack = null;
+
+    function canonicalJson(val) {
+      if (val === null) return 'null';
+      if (typeof val === 'boolean') return val ? 'true' : 'false';
+      if (typeof val === 'number') {
+        if (!Number.isFinite(val)) throw new Error('Non-finite number in canonical JSON');
+        return JSON.stringify(Object.is(val, -0) ? 0 : val);
+      }
+      if (typeof val === 'string') return JSON.stringify(val);
+      if (Array.isArray(val)) return '[' + val.map(v => canonicalJson(v === undefined ? null : v)).join(',') + ']';
+      if (typeof val === 'object') {
+        const keys = Object.keys(val).filter(k => val[k] !== undefined).sort();
+        return '{' + keys.map(k => JSON.stringify(k) + ':' + canonicalJson(val[k])).join(',') + '}';
+      }
+      throw new Error('Unsupported value in canonical JSON');
+    }
+
+    async function sha256Hex(str) {
+      const buf = new TextEncoder().encode(str);
+      const digest = await crypto.subtle.digest('SHA-256', buf);
+      return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
+    }
+
+    function pemToSpkiBuffer(pem) {
+      const b64 = String(pem)
+        .replace(/-----BEGIN PUBLIC KEY-----/g, '')
+        .replace(/-----END PUBLIC KEY-----/g, '')
+        .replace(/\s+/g, '');
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return bytes.buffer;
+    }
+
+    function hexToBytes(hex) {
+      const bytes = new Uint8Array(hex.length / 2);
+      for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(hex.substr(i * 2, 2), 16);
+      return bytes;
+    }
+
+    async function verifyPack(pack, expectedFpRaw) {
+      const warnings = [];
+      if (!pack || typeof pack !== 'object' || pack.schemaVersion !== 'BC1-PACK-1.0' || typeof pack.publicKey !== 'string') {
+        return { valid: false, failureCode: 'MALFORMED_PACK', reason: 'File is not a valid BC1-PACK-1.0 evidence pack.', warnings };
+      }
+      const entries = pack.entries;
+      const checkpoints = pack.checkpoints;
+      if (!Array.isArray(entries) || !Array.isArray(checkpoints)) {
+        return { valid: false, failureCode: 'MALFORMED_PACK', reason: 'Pack entries and checkpoints must be arrays.', warnings };
+      }
+
+      const expectedFp = (expectedFpRaw || '').trim().toLowerCase();
+      const packFp = await sha256Hex(pack.publicKey.trim());
+      if (expectedFp && packFp !== expectedFp) {
+        return { valid: false, failureCode: 'TRUST_ANCHOR_MISMATCH', reason: 'Pack public key fingerprint does not match the supplied external trust anchor.', keyFingerprints: [packFp], warnings };
+      }
+
+      let inferredTenant = typeof pack.tenantId === 'string' ? pack.tenantId : null;
+      let prev = '0'.repeat(64);
+      for (let i = 0; i < entries.length; i++) {
+        const e = entries[i];
+        if (!e || typeof e !== 'object' || typeof e.tenant_id !== 'string' || !Number.isInteger(e.seq) ||
+            typeof e.ts !== 'string' || typeof e.prev_hash !== 'string' || typeof e.payload_hash !== 'string' ||
+            typeof e.entry_hash !== 'string' || !e.payload || typeof e.payload !== 'object' || Array.isArray(e.payload)) {
+          return { valid: false, failedAtSeq: e && e.seq ? e.seq : i + 1, failureCode: 'MALFORMED_ENTRY', reason: 'Malformed entry structure at index ' + i, warnings };
+        }
+        if (!inferredTenant) inferredTenant = e.tenant_id;
+        else if (e.tenant_id !== inferredTenant) {
+          return { valid: false, failedAtSeq: e.seq, failureCode: 'TENANT_ID_MISMATCH', reason: 'Cross-tenant entry detected at #' + e.seq, warnings };
+        }
+        if (e.seq !== i + 1) {
+          return { valid: false, failedAtSeq: e.seq, failureCode: 'SEQUENCE_GAP', reason: 'Sequence gap, deletion, or duplicate at #' + e.seq, warnings };
+        }
+        if (!HEX64.test(e.prev_hash) || !HEX64.test(e.payload_hash) || !HEX64.test(e.entry_hash)) {
+          return { valid: false, failedAtSeq: e.seq, failureCode: 'INVALID_HASH_FORMAT', reason: 'Invalid SHA-256 hex format at #' + e.seq, warnings };
+        }
+        if (Number.isNaN(Date.parse(e.ts))) {
+          return { valid: false, failedAtSeq: e.seq, failureCode: 'INVALID_TIMESTAMP', reason: 'Invalid timestamp at #' + e.seq, warnings };
+        }
+        if (e.prev_hash !== prev) {
+          return { valid: false, failedAtSeq: e.seq, failureCode: 'PREV_HASH_MISMATCH', reason: 'Broken prev_hash link at #' + e.seq, warnings };
+        }
+        const pHash = await sha256Hex(canonicalJson(e.payload));
+        if (pHash !== e.payload_hash) {
+          return { valid: false, failedAtSeq: e.seq, failureCode: 'PAYLOAD_HASH_MISMATCH', reason: 'Payload tampered at #' + e.seq, warnings };
+        }
+        const eHash = await sha256Hex('BC1|' + e.seq + '|' + e.prev_hash + '|' + e.payload_hash + '|' + e.ts);
+        if (eHash !== e.entry_hash) {
+          return { valid: false, failedAtSeq: e.seq, failureCode: 'ENTRY_HASH_MISMATCH', reason: 'Entry hash tampered at #' + e.seq, warnings };
+        }
+        prev = e.entry_hash;
+      }
+
+      const bySeq = new Map(entries.map(x => [x.seq, x]));
+      const fpSet = new Set();
+      let cpOk = 0;
+      for (const cp of checkpoints) {
+        if (!cp || typeof cp !== 'object' || typeof cp.tenant_id !== 'string' || !Number.isInteger(cp.seq) ||
+            typeof cp.entry_hash !== 'string' || typeof cp.signature !== 'string' || typeof cp.public_key !== 'string') {
+          return { valid: false, failureCode: 'MALFORMED_ENTRY', reason: 'Malformed checkpoint record', warnings };
+        }
+        if (inferredTenant && cp.tenant_id !== inferredTenant) {
+          return { valid: false, failedAtSeq: cp.seq, failureCode: 'TENANT_ID_MISMATCH', reason: 'Checkpoint tenant mismatch at #' + cp.seq, warnings };
+        }
+        const target = bySeq.get(cp.seq);
+        if (!target) {
+          return { valid: false, failedAtSeq: cp.seq, failureCode: 'CHECKPOINT_SEQ_MISSING', reason: 'Checkpoint references missing entry #' + cp.seq + ' (tail truncation)', warnings };
+        }
+        if (target.entry_hash !== cp.entry_hash) {
+          return { valid: false, failedAtSeq: cp.seq, failureCode: 'CHECKPOINT_HASH_MISMATCH', reason: 'Checkpoint hash mismatch at #' + cp.seq, warnings };
+        }
+        if (cp.public_key.trim() !== pack.publicKey.trim()) {
+          return { valid: false, failedAtSeq: cp.seq, failureCode: 'CHECKPOINT_KEY_MISMATCH', reason: 'Checkpoint key differs from pack key at #' + cp.seq, warnings };
+        }
+        const cpFp = await sha256Hex(cp.public_key.trim());
+        fpSet.add(cpFp);
+        if (expectedFp && cpFp !== expectedFp) {
+          return { valid: false, failedAtSeq: cp.seq, failureCode: 'TRUST_ANCHOR_MISMATCH', reason: 'Checkpoint signing key fingerprint does not match external trust anchor.', keyFingerprints: Array.from(fpSet), warnings };
+        }
+        if (!HEX128.test(cp.signature)) {
+          return { valid: false, failedAtSeq: cp.seq, failureCode: 'CHECKPOINT_SIGNATURE_INVALID', reason: 'Invalid Ed25519 signature encoding at #' + cp.seq, warnings };
+        }
+        const key = await crypto.subtle.importKey('spki', pemToSpkiBuffer(cp.public_key), { name: 'Ed25519' }, false, ['verify']);
+        const msg = new TextEncoder().encode('BC1-CHECKPOINT|' + cp.tenant_id + '|' + cp.seq + '|' + cp.entry_hash);
+        const ok = await crypto.subtle.verify({ name: 'Ed25519' }, key, hexToBytes(cp.signature), msg);
+        if (!ok) {
+          return { valid: false, failedAtSeq: cp.seq, failureCode: 'CHECKPOINT_SIGNATURE_INVALID', reason: 'Ed25519 checkpoint signature invalid at #' + cp.seq, warnings };
+        }
+        cpOk++;
+      }
+
+      if (cpOk === 0) {
+        warnings.push('This pack has 0 signed checkpoints: only internal hash-chain consistency was checked. Tail deletions or full rewrites cannot be detected.');
+      }
+      if (!expectedFp) {
+        warnings.push('No external trust-anchor fingerprint was provided. Compare the signing key fingerprint below with a copy obtained separately before trusting this pack.');
+      }
+      return {
+        valid: true,
+        entriesVerified: entries.length,
+        checkpointsVerified: cpOk,
+        trustAnchorVerified: Boolean(expectedFp && cpOk > 0),
+        keyFingerprints: fpSet.size > 0 ? Array.from(fpSet) : [packFp],
+        latestHash: entries.length > 0 ? prev : null,
+        warnings,
+      };
+    }
+
+    function addKv(parent, label, value) {
+      const p = document.createElement('p');
+      p.className = 'kv';
+      const strong = document.createElement('strong');
+      strong.textContent = label + ': ';
+      p.appendChild(strong);
+      p.appendChild(document.createTextNode(String(value)));
+      parent.appendChild(p);
+    }
+
+    function renderResult(pack, res) {
+      const card = document.getElementById('resultCard');
+      card.style.display = 'block';
+      card.replaceChildren();
+
+      const badge = document.createElement('span');
+      if (res.valid && res.trustAnchorVerified) {
+        badge.className = 'badge ok';
+        badge.textContent = 'VERIFIED — CHAIN, SIGNATURES & TRUST ANCHOR INTACT';
+      } else if (res.valid) {
+        badge.className = 'badge warn';
+        badge.textContent = 'INTERNALLY VALID — UNANCHORED OR UNSIGNED CHECKPOINTS';
+      } else {
+        badge.className = 'badge fail';
+        badge.textContent = 'VERIFICATION FAILED — ' + (res.failureCode || 'TAMPER DETECTED');
+      }
+      card.appendChild(badge);
+
+      if (pack) {
+        addKv(card, 'Tenant', pack.tenantName || pack.tenantId || 'Unknown');
+      }
+      if (res.valid) {
+        addKv(card, 'Entries Verified', res.entriesVerified);
+        addKv(card, 'Signed Checkpoints Verified', res.checkpointsVerified);
+        const pre = document.createElement('pre');
+        pre.textContent =
+          'Latest Entry Hash: ' + (res.latestHash || 'none') + '\n' +
+          'Signing Key SHA-256 Fingerprint(s):\n' +
+          (res.keyFingerprints || ['none']).join('\n');
+        card.appendChild(pre);
+      } else {
+        if (res.failedAtSeq !== undefined) addKv(card, 'Failed at Entry', '#' + res.failedAtSeq);
+        addKv(card, 'Reason', res.reason || 'Unknown verification failure');
+      }
+
+      if (res.warnings && res.warnings.length > 0) {
+        const ul = document.createElement('ul');
+        ul.className = 'warnings';
+        for (const w of res.warnings) {
+          const li = document.createElement('li');
+          li.textContent = w;
+          ul.appendChild(li);
+        }
+        card.appendChild(ul);
+      }
+    }
+
+    async function runVerification() {
+      if (!loadedPack) return;
+      const fp = document.getElementById('expectedFp').value;
+      try {
+        const res = await verifyPack(loadedPack, fp);
+        renderResult(loadedPack, res);
+      } catch (err) {
+        renderResult(loadedPack, {
+          valid: false,
+          failureCode: 'RUNTIME_ERROR',
+          reason: err instanceof Error ? err.message : 'Verification failed',
+          warnings: [],
+        });
+      }
+    }
+
+    async function handleFile(file) {
+      if (!file) return;
+      try {
+        loadedPack = JSON.parse(await file.text());
+        document.getElementById('reverifyBtn').style.display = 'inline-block';
+        await runVerification();
+      } catch (err) {
+        loadedPack = null;
+        renderResult(null, {
+          valid: false,
+          failureCode: 'INVALID_JSON',
+          reason: err instanceof Error ? err.message : 'Could not parse JSON file',
+          warnings: [],
+        });
+      }
+    }
+
+    document.getElementById('fileInput').addEventListener('change', (ev) => {
+      handleFile(ev.target.files[0]);
+    });
+    document.getElementById('reverifyBtn').addEventListener('click', runVerification);
+
+    const dropZone = document.getElementById('dropZone');
+    ['dragenter', 'dragover'].forEach((evt) => {
+      dropZone.addEventListener(evt, (e) => {
+        e.preventDefault();
+        dropZone.classList.add('active');
+      });
+    });
+    ['dragleave', 'drop'].forEach((evt) => {
+      dropZone.addEventListener(evt, (e) => {
+        e.preventDefault();
+        dropZone.classList.remove('active');
+      });
+    });
+    dropZone.addEventListener('drop', (e) => {
+      const file = e.dataTransfer && e.dataTransfer.files ? e.dataTransfer.files[0] : null;
+      if (file) handleFile(file);
+    });
+  </script>
+</body>
+</html>
