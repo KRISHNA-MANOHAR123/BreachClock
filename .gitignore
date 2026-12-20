@@ -9,3 +9,9 @@ coverage/
 .pglite/
 *.pack.json
 
+
+# Google AI Studio workspace files
+.aistudio/
+
+# Google AI Studio workspace files
+.aistudio/
